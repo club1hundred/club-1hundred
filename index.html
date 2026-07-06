@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flow — Voice Dictation</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%237c6cff'/%3E%3Cpath d='M12 14a3 3 0 0 0 3-3V7a3 3 0 0 0-6 0v4a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5.5a6.5 6.5 0 0 0 5.5 6.42V19h2v-1.58A6.5 6.5 0 0 0 18.5 11H17z' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #12151d;
+    --panel-2: #171b25;
+    --border: #232937;
+    --text: #e8ebf1;
+    --muted: #8a93a6;
+    --accent: #7c6cff;
+    --accent-soft: rgba(124, 108, 255, 0.14);
+    --rec: #ff5470;
+    --ok: #3ddc97;
+    --radius: 14px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(1200px 700px at 70% -10%, #171b2b 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 48px;
+  }
+  .app { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 16px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .2px; }
+  .brand .dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), #4dd6ff);
+    box-shadow: 0 0 14px rgba(124,108,255,.7);
+  }
+  .brand small { color: var(--muted); font-weight: 450; margin-left: 4px; }
+  .header-actions { display: flex; gap: 8px; }
+
+  button {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 13px; cursor: pointer; transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #1d2230; border-color: #313a4e; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #8d7fff; }
+  button.small { padding: 4px 9px; font-size: 12.5px; border-radius: 8px; }
+  button.danger:hover { border-color: var(--rec); color: var(--rec); }
+
+  .mic-stage {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 26px 20px 20px; display: flex; flex-direction: column; align-items: center; gap: 14px;
+    position: relative; overflow: hidden;
+  }
+  .mic-btn {
+    width: 92px; height: 92px; border-radius: 50%;
+    border: none; cursor: pointer; position: relative;
+    background: linear-gradient(135deg, var(--accent), #5a8bff);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 30px rgba(124,108,255,.35);
+    transition: transform .12s ease, box-shadow .2s;
+  }
+  .mic-btn:hover { transform: scale(1.04); }
+  .mic-btn:active { transform: scale(.97); }
+  .mic-btn svg { width: 36px; height: 36px; fill: #fff; }
+  .mic-btn.recording { background: linear-gradient(135deg, var(--rec), #ff7a5c); box-shadow: 0 6px 34px rgba(255,84,112,.45); }
+  .mic-btn.recording::before, .mic-btn.recording::after {
+    content: ""; position: absolute; inset: -8px; border-radius: 50%;
+    border: 2px solid rgba(255,84,112,.5); animation: pulse 1.6s ease-out infinite;
+  }
+  .mic-btn.recording::after { animation-delay: .8s; }
+  @keyframes pulse {
+    0% { transform: scale(.9); opacity: 1; }
+    100% { transform: scale(1.5); opacity: 0; }
+  }
+  .mic-btn.busy { background: #2a2f3e; box-shadow: none; cursor: wait; }
+  .mic-btn.busy svg { animation: spin 1.2s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #status { color: var(--muted); font-size: 13.5px; min-height: 18px; text-align: center; }
+  #status.rec { color: var(--rec); }
+  #status.ok { color: var(--ok); }
+
+  #wave { width: 100%; max-width: 420px; height: 46px; opacity: 0; transition: opacity .25s; }
+  #wave.on { opacity: 1; }
+
+  kbd {
+    background: var(--panel-2); border: 1px solid var(--border); border-bottom-width: 2px;
+    border-radius: 6px; padding: 1px 6px; font-size: 12px; font-family: inherit; color: var(--text);
+  }
+  .hint { color: var(--muted); font-size: 12.5px; text-align: center; line-height: 1.7; }
+
+  .transcript-wrap {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    display: flex; flex-direction: column;
+  }
+  .transcript-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+  }
+  .transcript-bar .label { font-size: 13px; color: var(--muted); font-weight: 550; }
+  .transcript-bar .stats { font-size: 12px; color: var(--muted); margin-left: 10px; }
+  .transcript-bar .actions { display: flex; gap: 6px; }
+  #editor {
+    min-height: 150px; max-height: 340px; overflow-y: auto;
+    padding: 16px; font-size: 16px; line-height: 1.65; outline: none; white-space: pre-wrap;
+  }
+  #editor:empty::before { content: attr(data-placeholder); color: #4a5266; }
+  #editor .interim { color: var(--muted); font-style: italic; }
+
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .card {
+    flex: 1 1 340px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px 16px;
+  }
+  .card h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin-bottom: 12px; font-weight: 650; }
+
+  .setting { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; gap: 12px; }
+  .setting label { font-size: 14px; }
+  .setting .sub { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  select, input[type="text"] {
+    font: inherit; font-size: 13.5px; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; outline: none;
+  }
+  select:focus, input[type="text"]:focus { border-color: var(--accent); }
+
+  .switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .track {
+    position: absolute; inset: 0; background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 999px; cursor: pointer; transition: background .2s;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s;
+  }
+  .switch input:checked + .track { background: var(--accent-soft); border-color: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(16px); background: var(--accent); }
+
+  .dict-add { display: flex; gap: 6px; margin-bottom: 10px; }
+  .dict-add input { flex: 1; min-width: 0; }
+  .dict-list { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; }
+  .dict-item {
+    display: flex; align-items: center; gap: 8px; font-size: 13.5px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+  }
+  .dict-item .arrow { color: var(--muted); }
+  .dict-item .to { color: var(--ok); }
+  .dict-item button { margin-left: auto; }
+  .empty { color: #4a5266; font-size: 13px; padding: 4px 0; }
+
+  .history-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+  .history-item {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  .history-item .text { font-size: 14px; line-height: 1.5; word-break: break-word; }
+  .history-item .meta {
+    display: flex; align-items: center; gap: 8px; margin-top: 8px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .history-item .meta .spacer { flex: 1; }
+
+  .commands-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; font-size: 13px; }
+  .commands-grid .say { color: var(--accent); }
+  .commands-grid .get { color: var(--muted); }
+
+  .toast {
+    position: fixed; bottom: 26px; left: 50%; transform: translate(-50%, 20px);
+    background: #1d2230; border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 18px; font-size: 14px; opacity: 0; pointer-events: none;
+    transition: opacity .25s, transform .25s; box-shadow: 0 8px 30px rgba(0,0,0,.5); z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  #modelProgress { width: 100%; max-width: 420px; display: none; }
+  #modelProgress .bar-track { height: 6px; background: var(--panel-2); border-radius: 999px; overflow: hidden; }
+  #modelProgress .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #4dd6ff); transition: width .2s; }
+  #modelProgress .bar-label { font-size: 12px; color: var(--muted); margin-top: 5px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <div class="brand"><span class="dot"></span>Flow <small>personal dictation</small></div>
+  </header>
+
+  <section class="mic-stage">
+    <button class="mic-btn" id="micBtn" title="Start / stop dictation">
+      <svg viewBox="0 0 24 24" id="micIcon"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+    </button>
+    <div id="status">Click the mic or hold <kbd>Space</kbd> to dictate</div>
+    <canvas id="wave" width="420" height="46"></canvas>
+    <div id="modelProgress">
+      <div class="bar-track"><div class="bar-fill" id="modelBarFill"></div></div>
+      <div class="bar-label" id="modelBarLabel">Downloading Whisper model…</div>
+    </div>
+    <div class="hint">
+      Hold <kbd>Space</kbd> to talk (release to stop) · <kbd>Esc</kbd> cancels ·
+      finished text is copied to your clipboard automatically — just paste it anywhere.
+    </div>
+  </section>
+
+  <section class="transcript-wrap">
+    <div class="transcript-bar">
+      <div>
+        <span class="label">Transcript</span>
+        <span class="stats" id="stats"></span>
+      </div>
+      <div class="actions">
+        <button class="small" id="copyBtn">Copy</button>
+        <button class="small danger" id="clearBtn">Clear</button>
+      </div>
+    </div>
+    <div id="editor" contenteditable="true" spellcheck="true"
+         data-placeholder="Your words will appear here. You can edit the text directly."></div>
+  </section>
+
+  <div class="row">
+    <section class="card">
+      <h3>Settings</h3>
+      <div class="setting">
+        <label>Engine
+          <span class="sub">Instant is real-time; Whisper runs the model locally in your browser (private, works offline after first download)</span>
+        </label>
+        <select id="engineSel">
+          <option value="webspeech">Instant (real-time)</option>
+          <option value="whisper">Whisper (local)</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label>Language</label>
+        <select id="langSel">
+          <option value="en-US">English (US)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="es-ES">Español</option>
+          <option value="fr-FR">Français</option>
+          <option value="de-DE">Deutsch</option>
+          <option value="it-IT">Italiano</option>
+          <option value="pt-BR">Português (BR)</option>
+          <option value="nl-NL">Nederlands</option>
+          <option value="hi-IN">हिन्दी</option>
+          <option value="ja-JP">日本語</option>
+          <option value="ko-KR">한국어</option>
+          <option value="zh-CN">中文 (简体)</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label>Auto-copy to clipboard<span class="sub">When you stop dictating</span></label>
+        <span class="switch"><input type="checkbox" id="autoCopy" checked><span class="track" onclick="this.previousElementSibling.click()"></span></span>
+      </div>
+      <div class="setting">
+        <label>Smart formatting<span class="sub">Capitalization + spoken punctuation commands</span></label>
+        <span class="switch"><input type="checkbox" id="smartFmt" checked><span class="track" onclick="this.previousElementSibling.click()"></span></span>
+      </div>
+      <div class="setting">
+        <label>Remove filler words<span class="sub">Strips “um”, “uh”, “erm”…</span></label>
+        <span class="switch"><input type="checkbox" id="fillerRm" checked><span class="track" onclick="this.previousElementSibling.click()"></span></span>
+      </div>
+      <div class="setting">
+        <label>Sound effects<span class="sub">Start / stop chimes</span></label>
+        <span class="switch"><input type="checkbox" id="sfx" checked><span class="track" onclick="this.previousElementSibling.click()"></span></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Voice commands</h3>
+      <div class="commands-grid">
+        <span class="say">“period” / “full stop”</span><span class="get">.</span>
+        <span class="say">“comma”</span><span class="get">,</span>
+        <span class="say">“question mark”</span><span class="get">?</span>
+        <span class="say">“exclamation mark”</span><span class="get">!</span>
+        <span class="say">“colon” / “semicolon”</span><span class="get">: ;</span>
+        <span class="say">“dash”</span><span class="get">—</span>
+        <span class="say">“open / close quote”</span><span class="get">“ ”</span>
+        <span class="say">“open / close paren”</span><span class="get">( )</span>
+        <span class="say">“new line”</span><span class="get">line break</span>
+        <span class="say">“new paragraph”</span><span class="get">blank line</span>
+        <span class="say">“delete that”</span><span class="get">removes last phrase</span>
+        <span class="say">“all caps … end caps”</span><span class="get">UPPERCASE</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="row">
+    <section class="card">
+      <h3>Personal dictionary</h3>
+      <div class="dict-add">
+        <input type="text" id="dictFrom" placeholder="heard as… (e.g. “jason”)">
+        <input type="text" id="dictTo" placeholder="replace with… (e.g. “JSON”)">
+        <button class="small primary" id="dictAddBtn">Add</button>
+      </div>
+      <div class="dict-list" id="dictList"></div>
+    </section>
+
+    <section class="card">
+      <h3 style="display:flex;justify-content:space-between;align-items:center">
+        History <button class="small danger" id="histClearBtn">Clear all</button>
+      </h3>
+      <div class="history-list" id="histList"></div>
+    </section>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ---------------- state & persistence ---------------- */
+
+const LS = {
+  get(k, fallback) {
+    try { const v = localStorage.getItem("flow." + k); return v === null ? fallback : JSON.parse(v); }
+    catch { return fallback; }
+  },
+  set(k, v) { try { localStorage.setItem("flow." + k, JSON.stringify(v)); } catch {} }
+};
+
+const $ = id => document.getElementById(id);
+const editor = $("editor"), micBtn = $("micBtn"), statusEl = $("status");
+const wave = $("wave"), waveCtx = wave.getContext("2d");
+
+const settings = {
+  engine:   LS.get("engine", "webspeech"),
+  lang:     LS.get("lang", "en-US"),
+  autoCopy: LS.get("autoCopy", true),
+  smartFmt: LS.get("smartFmt", true),
+  fillerRm: LS.get("fillerRm", true),
+  sfx:      LS.get("sfx", true),
+};
+let dictionary = LS.get("dictionary", []);   // [{from, to}]
+let history    = LS.get("history", []);      // [{text, ts}]
+
+let recording = false;      // actively listening
+let busy = false;           // whisper transcribing / model loading
+let finalText = "";         // committed transcript
+let interimText = "";       // live hypothesis (webspeech only)
+let lastChunkLen = 0;       // for "delete that"
+let capsMode = false;       // "all caps" … "end caps"
+let sessionStart = 0;
+
+/* ---------------- UI helpers ---------------- */
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+function setStatus(msg, cls = "") {
+  statusEl.textContent = msg;
+  statusEl.className = cls;
+}
+
+function renderTranscript() {
+  const interim = interimText
+    ? `<span class="interim"> ${escapeHtml(interimText)}</span>` : "";
+  editor.innerHTML = escapeHtml(finalText) + interim;
+  editor.scrollTop = editor.scrollHeight;
+  updateStats();
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+}
+
+function updateStats() {
+  const text = editor.innerText.trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  let wpm = "";
+  if (recording && sessionStart && words > 0) {
+    const mins = (Date.now() - sessionStart) / 60000;
+    if (mins > 0.05) wpm = ` · ${Math.round(words / mins)} wpm`;
+  }
+  $("stats").textContent = words ? `${words} word${words === 1 ? "" : "s"}${wpm}` : "";
+}
+
+/* ---------------- sounds ---------------- */
+
+let sfxCtx = null;
+function chime(startFreq, endFreq) {
+  if (!settings.sfx) return;
+  try {
+    sfxCtx = sfxCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = sfxCtx.createOscillator(), g = sfxCtx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(startFreq, sfxCtx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(endFreq, sfxCtx.currentTime + 0.12);
+    g.gain.setValueAtTime(0.08, sfxCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, sfxCtx.currentTime + 0.18);
+    o.connect(g).connect(sfxCtx.destination);
+    o.start(); o.stop(sfxCtx.currentTime + 0.2);
+  } catch {}
+}
+const chimeUp = () => chime(440, 700), chimeDown = () => chime(600, 320);
+
+/* ---------------- waveform ---------------- */
+
+let audioCtx = null, analyser = null, waveRAF = 0, micStream = null;
+
+async function startWave(stream) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    audioCtx.createMediaStreamSource(stream).connect(analyser);
+    wave.classList.add("on");
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const draw = () => {
+      waveRAF = requestAnimationFrame(draw);
+      analyser.getByteTimeDomainData(data);
+      waveCtx.clearRect(0, 0, wave.width, wave.height);
+      const bars = 48, step = Math.floor(data.length / bars), mid = wave.height / 2;
+      for (let i = 0; i < bars; i++) {
+        let peak = 0;
+        for (let j = 0; j < step; j++) peak = Math.max(peak, Math.abs(data[i * step + j] - 128));
+        const h = Math.max(2, (peak / 128) * wave.height * 1.4);
+        waveCtx.fillStyle = "rgba(124,108,255,0.9)";
+        const w = wave.width / bars;
+        waveCtx.fillRect(i * w + w * 0.2, mid - h / 2, w * 0.6, h);
+      }
+    };
+    draw();
+  } catch {}
+}
+
+function stopWave() {
+  cancelAnimationFrame(waveRAF);
+  wave.classList.remove("on");
+  waveCtx.clearRect(0, 0, wave.width, wave.height);
+  analyser = null;
+}
+
+/* ---------------- text processing ---------------- */
+
+const FILLERS = /\b(um+|uh+|erm+|uhm+|hmm+)\b[,.]?\s*/gi;
+
+const PUNCT_COMMANDS = [
+  [/\b(?:full stop|period)\b/gi, "§."],
+  [/\bcomma\b/gi, "§,"],
+  [/\bquestion mark\b/gi, "§?"],
+  [/\bexclamation (?:mark|point)\b/gi, "§!"],
+  [/\bsemicolon\b/gi, "§;"],
+  [/\bcolon\b/gi, "§:"],
+  [/\bellipsis\b/gi, "§…"],
+  [/\b(?:em dash|dash)\b/gi, " —"],
+  [/\bhyphen\b/gi, "§-¤"],          // joins both sides: no space either side
+  [/\bopen (?:quote|quotes)\b/gi, " “¤"],
+  [/\bclose (?:quote|quotes)\b/gi, "§”"],
+  [/\bopen (?:paren|parenthesis|bracket)\b/gi, " (¤"],
+  [/\bclose (?:paren|parenthesis|bracket)\b/gi, "§)"],
+  [/\bnew paragraph\b/gi, "\n\n¤"],
+  [/\b(?:new line|newline)\b/gi, "\n¤"],
+];
+// § = glue to previous word (delete preceding space); ¤ = glue to next word
+
+function applyDictionary(text) {
+  for (const { from, to } of dictionary) {
+    if (!from) continue;
+    const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = text.replace(new RegExp(`\\b${esc}\\b`, "gi"), to);
+  }
+  return text;
+}
+
+function smartFormat(chunk, prevText) {
+  let t = " " + chunk.trim();
+
+  if (settings.fillerRm) t = t.replace(FILLERS, "");
+
+  if (settings.smartFmt) {
+    // "all caps … end caps" — uppercase only the spoken span (may cross chunks)
+    if (capsMode) {
+      const end = t.search(/\bend caps\b/i);
+      if (end >= 0) {
+        t = t.slice(0, end).toUpperCase() + t.slice(end).replace(/\bend caps\b/i, "");
+        capsMode = false;
+      } else {
+        t = t.toUpperCase();
+      }
+    }
+    let capsAt;
+    while (!capsMode && (capsAt = t.search(/\ball caps\b/i)) >= 0) {
+      const rest = t.slice(capsAt).replace(/\ball caps\b/i, "");
+      const end = rest.search(/\bend caps\b/i);
+      if (end >= 0) {
+        t = t.slice(0, capsAt) + rest.slice(0, end).toUpperCase()
+          + rest.slice(end).replace(/\bend caps\b/i, "");
+      } else {
+        t = t.slice(0, capsAt) + rest.toUpperCase();
+        capsMode = true;
+      }
+    }
+
+    for (const [re, rep] of PUNCT_COMMANDS) t = t.replace(re, rep);
+    t = t.replace(/\s*§/g, "");        // glue-left marker
+    t = t.replace(/¤\s*/g, "");        // glue-right marker
+    t = t.replace(/[ \t]+([.,!?;:…”)])/g, "$1");
+    t = t.replace(/[ \t]+\n/g, "\n");
+    t = t.replace(/[ \t]{2,}/g, " ");
+
+    // capitalize after sentence enders / newlines and at very start
+    const tail = (prevText.trimEnd().slice(-1) || "");
+    const startsSentence = prevText.trim() === "" || /[.!?…\n]/.test(tail);
+    t = t.replace(/^(\s*)(\p{L})/u, (m, sp, ch) =>
+      sp + (startsSentence ? ch.toUpperCase() : ch));
+    t = t.replace(/([.!?…]\s+|\n\s*)(\p{L})/gu, (m, pre, ch) => pre + ch.toUpperCase());
+    // standalone "i"
+    if (settings.lang.startsWith("en")) t = t.replace(/\bi\b/g, "I");
+  }
+
+  t = applyDictionary(t);
+
+  // spacing against previous text
+  if (prevText === "" || /[\n(“]$/.test(prevText)) t = t.replace(/^\s+/, "");
+  if (/^\s[.,!?;:…”)]/.test(t)) t = t.trimStart();
+  return t;
+}
+
+function commitChunk(raw) {
+  if (!raw.trim()) return;
+
+  if (/^\s*(delete that|scratch that)[.!,]?\s*$/i.test(raw)) {
+    if (lastChunkLen > 0) {
+      finalText = finalText.slice(0, -lastChunkLen);
+      lastChunkLen = 0;
+      renderTranscript();
+    }
+    return;
+  }
+
+  const formatted = smartFormat(raw, finalText);
+  if (!formatted.trim()) return;
+  finalText += formatted;
+  lastChunkLen = formatted.length;
+  renderTranscript();
+}
+
+/* ---------------- engine: Web Speech (instant) ---------------- */
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recog = null;
+let recogWantsRestart = false;
+
+function startWebSpeech() {
+  recog = new SR();
+  recog.lang = settings.lang;
+  recog.continuous = true;
+  recog.interimResults = true;
+
+  recog.onresult = (e) => {
+    interimText = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) commitChunk(r[0].transcript);
+      else interimText += r[0].transcript;
+    }
+    renderTranscript();
+    updateStats();
+  };
+  recog.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      stopDictation(true);
+      setStatus("Microphone access denied — allow the mic in your browser and reload.", "rec");
+    } else if (e.error === "network") {
+      stopDictation(true);
+      setStatus("Speech service unreachable — try the Whisper (local) engine instead.", "rec");
+    }
+    // "no-speech" / "aborted" are harmless; onend handles restart
+  };
+  recog.onend = () => {
+    // Chrome auto-stops after silence; keep the session alive
+    if (recording && recogWantsRestart) {
+      try { recog.start(); } catch {}
+    }
+  };
+
+  recogWantsRestart = true;
+  recog.start();
+}
+
+function stopWebSpeech() {
+  recogWantsRestart = false;
+  if (recog) { try { recog.stop(); } catch {} recog = null; }
+  if (interimText.trim()) commitChunk(interimText);
+  interimText = "";
+  renderTranscript();
+}
+
+/* ---------------- engine: Whisper (local, transformers.js) ---------------- */
+
+let whisperPipe = null, whisperLoading = null;
+let mediaRecorder = null, recChunks = [];
+
+function whisperModelFor(lang) {
+  return lang.startsWith("en")
+    ? "onnx-community/whisper-base.en"
+    : "onnx-community/whisper-base";
+}
+
+async function loadWhisper() {
+  if (whisperPipe) return whisperPipe;
+  if (whisperLoading) return whisperLoading;
+
+  const prog = $("modelProgress"), fill = $("modelBarFill"), label = $("modelBarLabel");
+  prog.style.display = "block";
+  setBusy(true);
+  setStatus("Loading Whisper model (one-time download, cached after)…");
+
+  whisperLoading = (async () => {
+    const { pipeline, env } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1");
+    env.allowLocalModels = false;
+    const files = {};
+    const pipe = await pipeline("automatic-speech-recognition", whisperModelFor(settings.lang), {
+      dtype: "q8",
+      device: navigator.gpu ? "webgpu" : "wasm",
+      progress_callback: (p) => {
+        if (p.status === "progress" && p.total) {
+          files[p.file] = [p.loaded, p.total];
+          let loaded = 0, total = 0;
+          for (const [l, t] of Object.values(files)) { loaded += l; total += t; }
+          const pct = Math.round((loaded / total) * 100);
+          fill.style.width = pct + "%";
+          label.textContent = `Downloading Whisper model… ${pct}% (${(loaded / 1048576).toFixed(0)} MB)`;
+        }
+      },
+    });
+    prog.style.display = "none";
+    whisperPipe = pipe;
+    return pipe;
+  })();
+
+  try {
+    return await whisperLoading;
+  } catch (err) {
+    prog.style.display = "none";
+    whisperLoading = null;
+    throw err;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function startWhisper() {
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  startWave(micStream);
+  recChunks = [];
+  mediaRecorder = new MediaRecorder(micStream);
+  mediaRecorder.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+  mediaRecorder.start();
+  interimText = "";
+  // preload model in the background while the user talks
+  loadWhisper().catch(() => {});
+}
+
+async function stopWhisper(cancelled) {
+  const rec = mediaRecorder;
+  mediaRecorder = null;
+  if (!rec) return;
+
+  const done = new Promise(res => { rec.onstop = res; });
+  try { rec.stop(); } catch {}
+  await done;
+  micStream?.getTracks().forEach(t => t.stop());
+  micStream = null;
+
+  if (cancelled || recChunks.length === 0) return;
+
+  setBusy(true);
+  setStatus("Transcribing…");
+  try {
+    const pipe = await loadWhisper();
+    const blob = new Blob(recChunks, { type: rec.mimeType || "audio/webm" });
+    const buf = await blob.arrayBuffer();
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await audioCtx.decodeAudioData(buf);
+    // resample to 16 kHz mono
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    const resampled = await off.startRendering();
+    const audio = resampled.getChannelData(0);
+
+    const opts = { chunk_length_s: 30, stride_length_s: 5 };
+    if (!settings.lang.startsWith("en")) opts.language = settings.lang.split("-")[0];
+    const out = await pipe(audio, opts);
+    commitChunk(out.text || "");
+    finishSession();
+  } catch (err) {
+    console.error(err);
+    setStatus("Whisper failed: " + (err?.message || err) + " — try the Instant engine.", "rec");
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ---------------- session control ---------------- */
+
+function setBusy(b) {
+  busy = b;
+  micBtn.classList.toggle("busy", b);
+}
+
+async function startDictation() {
+  if (recording || busy) return;
+  recording = true;
+  sessionStart = Date.now();
+  micBtn.classList.add("recording");
+  chimeUp();
+
+  try {
+    if (settings.engine === "whisper" || !SR) {
+      await startWhisper();
+    } else {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
+      if (micStream) startWave(micStream);
+      startWebSpeech();
+    }
+    setStatus("Listening… release Space or click the mic to stop", "rec");
+  } catch (err) {
+    recording = false;
+    micBtn.classList.remove("recording");
+    stopWave();
+    setStatus(
+      err?.name === "NotAllowedError"
+        ? "Microphone access denied — allow the mic in your browser and reload."
+        : "Couldn't start the microphone: " + (err?.message || err),
+      "rec");
+  }
+}
+
+function stopDictation(cancelled = false) {
+  if (!recording) return;
+  recording = false;
+  micBtn.classList.remove("recording");
+  stopWave();
+  chimeDown();
+
+  if (settings.engine === "whisper" || !SR) {
+    stopWhisper(cancelled);           // async; finishes session itself
+    if (cancelled) setStatus("Cancelled");
+  } else {
+    stopWebSpeech();
+    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    if (cancelled) setStatus("Cancelled");
+    else finishSession();
+  }
+}
+
+function finishSession() {
+  const text = editor.innerText.trim();
+  if (!text) { setStatus("Click the mic or hold Space to dictate"); return; }
+
+  if (settings.autoCopy) {
+    navigator.clipboard.writeText(text).then(
+      () => setStatus("✓ Copied to clipboard — paste it anywhere", "ok"),
+      () => setStatus("Done (couldn't auto-copy — use the Copy button)"));
+  } else {
+    setStatus("Done");
+  }
+  addHistory(text);
+}
+
+/* ---------------- history ---------------- */
+
+function addHistory(text) {
+  if (history[0]?.text === text) return;
+  history.unshift({ text, ts: Date.now() });
+  history = history.slice(0, 50);
+  LS.set("history", history);
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = $("histList");
+  if (!history.length) { list.innerHTML = `<div class="empty">Nothing yet — dictations land here.</div>`; return; }
+  list.innerHTML = "";
+  for (let i = 0; i < history.length; i++) {
+    const h = history[i];
+    const item = document.createElement("div");
+    item.className = "history-item";
+    const preview = h.text.length > 220 ? h.text.slice(0, 220) + "…" : h.text;
+    item.innerHTML = `
+      <div class="text"></div>
+      <div class="meta">
+        <span>${new Date(h.ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+        <span class="spacer"></span>
+        <button class="small" data-act="copy">Copy</button>
+        <button class="small" data-act="insert">Insert</button>
+        <button class="small danger" data-act="del">✕</button>
+      </div>`;
+    item.querySelector(".text").textContent = preview;
+    item.querySelector('[data-act="copy"]').onclick = () =>
+      navigator.clipboard.writeText(h.text).then(() => toast("Copied"));
+    item.querySelector('[data-act="insert"]').onclick = () => {
+      finalText = (finalText ? finalText.replace(/\s*$/, "\n\n") : "") + h.text;
+      renderTranscript();
+      toast("Inserted into transcript");
+    };
+    item.querySelector('[data-act="del"]').onclick = () => {
+      history.splice(i, 1); LS.set("history", history); renderHistory();
+    };
+    list.appendChild(item);
+  }
+}
+
+/* ---------------- dictionary ---------------- */
+
+function renderDict() {
+  const list = $("dictList");
+  if (!dictionary.length) {
+    list.innerHTML = `<div class="empty">Teach it your words — names, jargon, acronyms.</div>`;
+    return;
+  }
+  list.innerHTML = "";
+  dictionary.forEach((d, i) => {
+    const el = document.createElement("div");
+    el.className = "dict-item";
+    el.innerHTML = `<span class="from"></span><span class="arrow">→</span><span class="to"></span>
+                    <button class="small danger">✕</button>`;
+    el.querySelector(".from").textContent = d.from;
+    el.querySelector(".to").textContent = d.to;
+    el.querySelector("button").onclick = () => {
+      dictionary.splice(i, 1); LS.set("dictionary", dictionary); renderDict();
+    };
+    list.appendChild(el);
+  });
+}
+
+/* ---------------- wire up ---------------- */
+
+micBtn.addEventListener("click", () => {
+  if (busy) return;
+  recording ? stopDictation() : startDictation();
+});
+
+$("copyBtn").addEventListener("click", () => {
+  const text = editor.innerText.trim();
+  if (!text) return toast("Nothing to copy");
+  navigator.clipboard.writeText(text).then(() => toast("Copied to clipboard"));
+});
+
+$("clearBtn").addEventListener("click", () => {
+  finalText = ""; interimText = ""; lastChunkLen = 0;
+  renderTranscript();
+});
+
+// keep manual edits in the editor as the source of truth
+editor.addEventListener("input", () => {
+  if (!recording) { finalText = editor.innerText; lastChunkLen = 0; }
+  updateStats();
+});
+
+// hold Space = push-to-talk (when not typing in a field)
+let spaceHeld = false;
+document.addEventListener("keydown", (e) => {
+  const inField = e.target.closest("input, select, [contenteditable]");
+  if (e.code === "Space" && !inField && !e.repeat) {
+    e.preventDefault();
+    spaceHeld = true;
+    if (!recording && !busy) startDictation();
+  }
+  if (e.code === "Escape" && recording) stopDictation(true);
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code === "Space" && spaceHeld) {
+    spaceHeld = false;
+    if (recording) stopDictation();
+  }
+});
+
+// settings
+const engineSel = $("engineSel"), langSel = $("langSel");
+engineSel.value = SR ? settings.engine : "whisper";
+if (!SR) {
+  engineSel.value = "whisper";
+  engineSel.querySelector('[value="webspeech"]').disabled = true;
+}
+langSel.value = settings.lang;
+
+engineSel.addEventListener("change", () => {
+  settings.engine = engineSel.value; LS.set("engine", settings.engine);
+  if (settings.engine === "whisper") loadWhisper().catch(err =>
+    setStatus("Couldn't load Whisper: " + (err?.message || err), "rec"));
+});
+langSel.addEventListener("change", () => {
+  settings.lang = langSel.value; LS.set("lang", settings.lang);
+  whisperPipe = null; whisperLoading = null;  // may need the multilingual model now
+});
+for (const key of ["autoCopy", "smartFmt", "fillerRm", "sfx"]) {
+  const el = $(key);
+  el.checked = settings[key];
+  el.addEventListener("change", () => { settings[key] = el.checked; LS.set(key, el.checked); });
+}
+
+// dictionary
+$("dictAddBtn").addEventListener("click", () => {
+  const from = $("dictFrom").value.trim(), to = $("dictTo").value.trim();
+  if (!from || !to) return toast("Fill in both fields");
+  dictionary.push({ from, to });
+  LS.set("dictionary", dictionary);
+  $("dictFrom").value = ""; $("dictTo").value = "";
+  renderDict();
+});
+$("dictTo").addEventListener("keydown", e => { if (e.key === "Enter") $("dictAddBtn").click(); });
+
+$("histClearBtn").addEventListener("click", () => {
+  history = []; LS.set("history", history); renderHistory();
+});
+
+// initial paint
+renderDict();
+renderHistory();
+updateStats();
+
+// debug/testing hook
+window.__flow = {
+  commit: commitChunk,
+  getText: () => finalText,
+  setText: t => { finalText = t; lastChunkLen = 0; renderTranscript(); },
+  addDict: (from, to) => { dictionary.push({ from, to }); },
+};
+
+if (!SR) setStatus("Real-time engine unavailable in this browser — using local Whisper.");
+if (!window.isSecureContext) {
+  setStatus("⚠ Microphone needs a secure context — serve this over http://localhost or https.", "rec");
+}
+
+})();
+</script>
+</body>
+</html>
