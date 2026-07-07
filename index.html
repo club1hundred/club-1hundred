@@ -124,11 +124,16 @@
   .setting { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; gap: 12px; }
   .setting label { font-size: 14px; }
   .setting .sub { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-  select, input[type="text"] {
+  select, input[type="text"], input[type="password"] {
     font: inherit; font-size: 13.5px; color: var(--text); background: var(--panel-2);
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; outline: none;
   }
-  select:focus, input[type="text"]:focus { border-color: var(--accent); }
+  select:focus, input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); }
+
+  .edit-bar {
+    display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border);
+  }
+  .edit-bar input { flex: 1; min-width: 0; }
 
   .switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
@@ -214,12 +219,19 @@
         <span class="stats" id="stats"></span>
       </div>
       <div class="actions">
+        <button class="small" id="undoBtn" title="Undo last change">↩ Undo</button>
+        <button class="small" id="redoBtn" title="Redo">↪ Redo</button>
         <button class="small" id="copyBtn">Copy</button>
         <button class="small danger" id="clearBtn">Clear</button>
       </div>
     </div>
     <div id="editor" contenteditable="true" spellcheck="true"
          data-placeholder="Your words will appear here. You can edit the text directly."></div>
+    <div class="edit-bar">
+      <input type="text" id="editCmd"
+             placeholder='Edit by command — try “replace foo with bar” or “make it more formal”'>
+      <button class="small primary" id="editGo">Apply</button>
+    </div>
   </section>
 
   <div class="row">
@@ -267,6 +279,12 @@
         <label>Sound effects<span class="sub">Start / stop chimes</span></label>
         <span class="switch"><input type="checkbox" id="sfx" checked><span class="track" onclick="this.previousElementSibling.click()"></span></span>
       </div>
+      <div class="setting">
+        <label>AI edits — Claude API key
+          <span class="sub">Enables rewrites like “make it more formal”. Stored only in this browser. Get a key at console.anthropic.com</span>
+        </label>
+        <input type="password" id="apiKey" placeholder="sk-ant-…" style="width:160px">
+      </div>
     </section>
 
     <section class="card">
@@ -284,6 +302,17 @@
         <span class="say">“new paragraph”</span><span class="get">blank line</span>
         <span class="say">“delete that”</span><span class="get">removes last phrase</span>
         <span class="say">“all caps … end caps”</span><span class="get">UPPERCASE</span>
+      </div>
+      <h3 style="margin-top:16px">Edit commands <span style="text-transform:none;letter-spacing:0;font-weight:450">(pause, then say the command by itself)</span></h3>
+      <div class="commands-grid">
+        <span class="say">“replace X with Y”</span><span class="get">swaps the words</span>
+        <span class="say">“change X to Y”</span><span class="get">same</span>
+        <span class="say">“delete the last sentence”</span><span class="get">also: word, paragraph</span>
+        <span class="say">“capitalize / uppercase X”</span><span class="get">also: lowercase</span>
+        <span class="say">“make that a question”</span><span class="get">. → ?</span>
+        <span class="say">“undo” / “redo”</span><span class="get">step back / forward</span>
+        <span class="say">“make it more formal” ✨</span><span class="get">AI rewrite (needs API key)</span>
+        <span class="say">“fix the grammar” ✨</span><span class="get">also: shorten, translate…</span>
       </div>
     </section>
   </div>
@@ -336,6 +365,7 @@ const settings = {
   smartFmt: LS.get("smartFmt", true),
   fillerRm: LS.get("fillerRm", true),
   sfx:      LS.get("sfx", true),
+  apiKey:   LS.get("apiKey", ""),
 };
 let dictionary = LS.get("dictionary", []);   // [{from, to}]
 let history    = LS.get("history", []);      // [{text, ts}]
@@ -532,20 +562,213 @@ function smartFormat(chunk, prevText) {
 function commitChunk(raw) {
   if (!raw.trim()) return;
 
-  if (/^\s*(delete that|scratch that)[.!,]?\s*$/i.test(raw)) {
-    if (lastChunkLen > 0) {
-      finalText = finalText.slice(0, -lastChunkLen);
-      lastChunkLen = 0;
-      renderTranscript();
-    }
-    return;
-  }
+  const edit = detectEditCommand(raw);
+  if (edit) { runEdit(edit); return; }
 
+  pushUndo();
   const formatted = smartFormat(raw, finalText);
-  if (!formatted.trim()) return;
+  if (!formatted.trim()) { undoStack.pop(); return; }
   finalText += formatted;
   lastChunkLen = formatted.length;
   renderTranscript();
+}
+
+/* ---------------- edit commands ("subtle changes on my command") ---------------- */
+
+let undoStack = [], redoStack = [];
+
+function pushUndo() {
+  undoStack.push(finalText);
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack = [];
+}
+
+// Instructions that need language understanding → routed to Claude if a key is set
+const AI_EDIT_RE = new RegExp(
+  "^(make (it|that|this)\\b|rewrite\\b|reword\\b|rephrase\\b|polish\\b|shorten\\b|expand\\b|" +
+  "summarize\\b|simplify\\b|formalize\\b|fix (the )?(grammar|spelling|punctuation|typos)\\b|" +
+  "fix it up\\b|clean (it|that|this) up\\b|translate\\b|turn (it|that|this) into\\b|" +
+  "sound more\\b|add (a )?(greeting|sign.?off|subject line)\\b|" +
+  "(turn|convert) .*(into|to) (bullet points?|a list)\\b|bullet point (it|that|this)\\b)", "i");
+
+function detectEditCommand(raw) {
+  const t = raw.trim().replace(/[.!?,]+$/, "").trim();
+  if (!t) return null;
+  let m;
+  if (/^undo( that)?$/i.test(t)) return { type: "undo" };
+  if (/^redo( that)?$/i.test(t)) return { type: "redo" };
+  if (!finalText.trim()) return null;   // nothing to edit — treat everything else as dictation
+  if (/^(delete that|scratch that)$/i.test(t)) return { type: "deleteThat" };
+  if (/^(delete|remove) (the )?last sentence$/i.test(t)) return { type: "deleteLast", unit: "sentence" };
+  if (/^(delete|remove) (the )?last word$/i.test(t)) return { type: "deleteLast", unit: "word" };
+  if (/^(delete|remove) (the )?last paragraph$/i.test(t)) return { type: "deleteLast", unit: "paragraph" };
+  if (/^(delete|clear) (everything|all of it|it all)$/i.test(t)) return { type: "clearAll" };
+  if ((m = t.match(/^replace (.+?) with (.+)$/i))) return { type: "replace", from: m[1], to: m[2] };
+  if ((m = t.match(/^change (.+?) to (.+)$/i))) return { type: "replace", from: m[1], to: m[2] };
+  if ((m = t.match(/^capitali[sz]e (.+)$/i))) return { type: "caseChange", mode: "cap", target: m[1] };
+  if ((m = t.match(/^upper ?case (.+)$/i))) return { type: "caseChange", mode: "upper", target: m[1] };
+  if ((m = t.match(/^lower ?case (.+)$/i))) return { type: "caseChange", mode: "lower", target: m[1] };
+  if (/^make (that|it) a question$/i.test(t)) return { type: "question" };
+  if (AI_EDIT_RE.test(t)) return { type: "ai", instruction: t };
+  return null;
+}
+
+function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+function runEdit(edit) {
+  switch (edit.type) {
+    case "undo": {
+      if (!undoStack.length) return toast("Nothing to undo");
+      redoStack.push(finalText);
+      finalText = undoStack.pop();
+      lastChunkLen = 0;
+      renderTranscript();
+      toast("Undone");
+      break;
+    }
+    case "redo": {
+      if (!redoStack.length) return toast("Nothing to redo");
+      undoStack.push(finalText);
+      finalText = redoStack.pop();
+      lastChunkLen = 0;
+      renderTranscript();
+      toast("Redone");
+      break;
+    }
+    case "deleteThat": {
+      if (lastChunkLen > 0) {
+        pushUndo();
+        finalText = finalText.slice(0, -lastChunkLen);
+        lastChunkLen = 0;
+        renderTranscript();
+      }
+      break;
+    }
+    case "deleteLast": {
+      let next = finalText;
+      if (edit.unit === "word") {
+        next = finalText.replace(/\s*\S+\s*$/, "");
+      } else if (edit.unit === "sentence") {
+        const m = finalText.match(/[^.!?\n]+[.!?”'")\]]*\s*$/);
+        next = m ? finalText.slice(0, finalText.length - m[0].length) : "";
+      } else { // paragraph
+        const trimmed = finalText.trimEnd();
+        const idx = trimmed.lastIndexOf("\n");
+        next = idx === -1 ? "" : trimmed.slice(0, idx).trimEnd();
+      }
+      pushUndo();
+      finalText = next.replace(/[ \t]+$/, "");
+      lastChunkLen = 0;
+      renderTranscript();
+      toast(`Deleted last ${edit.unit}`);
+      break;
+    }
+    case "clearAll": {
+      pushUndo();
+      finalText = ""; lastChunkLen = 0;
+      renderTranscript();
+      toast("Cleared");
+      break;
+    }
+    case "replace": {
+      const re = new RegExp(escapeRe(edit.from), "gi");
+      if (!re.test(finalText)) return toast(`Couldn't find “${edit.from}”`);
+      pushUndo();
+      finalText = finalText.replace(re, edit.to);
+      lastChunkLen = 0;
+      renderTranscript();
+      toast(`Replaced “${edit.from}” → “${edit.to}”`);
+      break;
+    }
+    case "caseChange": {
+      const re = new RegExp(escapeRe(edit.target), "gi");
+      if (!re.test(finalText)) return toast(`Couldn't find “${edit.target}”`);
+      pushUndo();
+      finalText = finalText.replace(re, (match) =>
+        edit.mode === "upper" ? match.toUpperCase() :
+        edit.mode === "lower" ? match.toLowerCase() :
+        match.replace(/\p{L}[\p{L}']*/gu, w => w[0].toUpperCase() + w.slice(1)));
+      lastChunkLen = 0;
+      renderTranscript();
+      toast("Done");
+      break;
+    }
+    case "question": {
+      pushUndo();
+      const trimmed = finalText.trimEnd();
+      finalText = /[.!]$/.test(trimmed) ? trimmed.slice(0, -1) + "?" : trimmed + "?";
+      lastChunkLen = 0;
+      renderTranscript();
+      toast("Made it a question");
+      break;
+    }
+    case "ai":
+      runAIEdit(edit.instruction);
+      break;
+  }
+}
+
+/* ---------------- AI edits via the Claude API ---------------- */
+
+let anthropicMod = null, aiClient = null, aiClientKey = "";
+
+async function getAIClient() {
+  anthropicMod = anthropicMod ||
+    await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk/+esm");
+  if (!aiClient || aiClientKey !== settings.apiKey) {
+    aiClient = new anthropicMod.default({
+      apiKey: settings.apiKey,
+      dangerouslyAllowBrowser: true,
+    });
+    aiClientKey = settings.apiKey;
+  }
+  return aiClient;
+}
+
+async function runAIEdit(instruction) {
+  const text = finalText.trim();
+  if (!text) return toast("Nothing to edit yet");
+  if (!settings.apiKey) {
+    setStatus("Paste your Claude API key in Settings to enable AI edits like this", "rec");
+    return;
+  }
+  setBusy(true);
+  setStatus(`✨ ${instruction}…`);
+  try {
+    const client = await getAIClient();
+    const resp = await client.messages.create({
+      model: "claude-opus-4-8",
+      max_tokens: 4096,
+      system:
+        "You are the editing engine inside a personal voice-dictation app. The user dictated " +
+        "some text and now gives an editing instruction. Apply the instruction to the text and " +
+        "return ONLY the full revised text — no preamble, no surrounding quotes, no explanations, " +
+        "no markdown fences. Make the smallest change that satisfies the instruction; preserve the " +
+        "user's words, meaning, and formatting everywhere the instruction doesn't require changes.",
+      messages: [{
+        role: "user",
+        content: `Text:\n"""\n${text}\n"""\n\nInstruction: ${instruction}`,
+      }],
+    });
+    const out = resp.content.find(b => b.type === "text")?.text.trim();
+    if (!out) throw new Error("Empty response from the model");
+    pushUndo();
+    finalText = out;
+    lastChunkLen = 0;
+    renderTranscript();
+    if (settings.autoCopy) navigator.clipboard.writeText(out).catch(() => {});
+    setStatus('✓ Edit applied — say “undo” to revert', "ok");
+  } catch (err) {
+    const A = anthropicMod?.default;
+    let msg;
+    if (A && err instanceof A.AuthenticationError) msg = "API key rejected — check it in Settings";
+    else if (A && err instanceof A.RateLimitError) msg = "Rate limited — try again in a moment";
+    else if (A && err instanceof A.APIConnectionError) msg = "Couldn't reach the Claude API — check your connection";
+    else msg = "AI edit failed: " + (err?.message || err);
+    setStatus(msg, "rec");
+  } finally {
+    setBusy(false);
+  }
 }
 
 /* ---------------- engine: Web Speech (instant) ---------------- */
@@ -855,9 +1078,26 @@ $("copyBtn").addEventListener("click", () => {
 });
 
 $("clearBtn").addEventListener("click", () => {
+  if (finalText) pushUndo();
   finalText = ""; interimText = ""; lastChunkLen = 0;
   renderTranscript();
 });
+
+$("undoBtn").addEventListener("click", () => runEdit({ type: "undo" }));
+$("redoBtn").addEventListener("click", () => runEdit({ type: "redo" }));
+
+// typed edit commands — same engine as voice; free-form text falls through to AI
+function handleCommandText(s) {
+  const t = s.trim();
+  if (!t) return;
+  const edit = detectEditCommand(t) || { type: "ai", instruction: t };
+  runEdit(edit);
+}
+$("editGo").addEventListener("click", () => {
+  handleCommandText($("editCmd").value);
+  $("editCmd").value = "";
+});
+$("editCmd").addEventListener("keydown", e => { if (e.key === "Enter") $("editGo").click(); });
 
 // keep manual edits in the editor as the source of truth
 editor.addEventListener("input", () => {
@@ -907,6 +1147,14 @@ for (const key of ["autoCopy", "smartFmt", "fillerRm", "sfx"]) {
   el.addEventListener("change", () => { settings[key] = el.checked; LS.set(key, el.checked); });
 }
 
+const apiKeyInput = $("apiKey");
+apiKeyInput.value = settings.apiKey;
+apiKeyInput.addEventListener("change", () => {
+  settings.apiKey = apiKeyInput.value.trim();
+  LS.set("apiKey", settings.apiKey);
+  if (settings.apiKey) toast("AI edits enabled");
+});
+
 // dictionary
 $("dictAddBtn").addEventListener("click", () => {
   const from = $("dictFrom").value.trim(), to = $("dictTo").value.trim();
@@ -930,6 +1178,8 @@ updateStats();
 // debug/testing hook
 window.__flow = {
   commit: commitChunk,
+  command: handleCommandText,
+  detect: detectEditCommand,
   getText: () => finalText,
   setText: t => { finalText = t; lastChunkLen = 0; renderTranscript(); },
   addDict: (from, to) => { dictionary.push({ from, to }); },
