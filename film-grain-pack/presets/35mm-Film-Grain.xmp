@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:PresetType="Normal"
+    crs:UUID="8f2a1c30-16aa-4e3d-9b0d-35mm000000a2"
+    crs:SupportsAmount="False"
+    crs:SupportsColor="True"
+    crs:SupportsMonochrome="False"
+    crs:SupportsHighDynamicRange="True"
+    crs:SupportsNormalDynamicRange="True"
+    crs:SupportsSceneReferred="True"
+    crs:SupportsOutputReferred="True"
+    crs:CameraModelRestriction=""
+    crs:Copyright="Club 1Hundred"
+    crs:ContactInfo=""
+    crs:Version="15.4"
+    crs:ProcessVersion="15.4"
+    crs:HasSettings="True"
+    crs:HasCrop="False"
+    crs:AlreadyApplied="False"
+    crs:WhiteBalance="Custom"
+    crs:Temperature="+2"
+    crs:Tint="0"
+    crs:Contrast2012="+10"
+    crs:Highlights2012="-15"
+    crs:Shadows2012="+8"
+    crs:Whites2012="-3"
+    crs:Blacks2012="+3"
+    crs:Clarity2012="0"
+    crs:Texture="0"
+    crs:Dehaze="0"
+    crs:Vibrance="-3"
+    crs:Saturation="-5"
+    crs:ConvertToGrayscale="False"
+    crs:ToneCurveName2012="Linear"
+    crs:GrainAmount="35"
+    crs:GrainSize="25"
+    crs:GrainFrequency="50"
+    crs:PostCropVignetteAmount="-5"
+    crs:PostCropVignetteMidpoint="50"
+    crs:PostCropVignetteFeather="50"
+    crs:PostCropVignetteRoundness="0"
+    crs:PostCropVignetteStyle="1"
+    crs:PostCropVignetteHighlightContrast="0">
+   <crs:Name>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">35mm Film Grain</rdf:li>
+    </rdf:Alt>
+   </crs:Name>
+   <crs:ShortName>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">35mm Film Grain</rdf:li>
+    </rdf:Alt>
+   </crs:ShortName>
+   <crs:Group>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">Club 1Hundred Film Grain</rdf:li>
+    </rdf:Alt>
+   </crs:Group>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
